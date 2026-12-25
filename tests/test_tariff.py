@@ -107,3 +107,40 @@ def test_compute_period_no_prices_yields_kwh_only():
 def test_hourly_energy():
     out = tariff.hourly_energy(DAY, T)
     assert out == [(0, 1.0, 1.0, 0.0), (5, 2.0, 0.0, 2.0), (10, 1.0, 1.0, 0.0)]
+
+
+def _two_months():
+    slot = [{"periodFrom": "00:00", "value": 40.0}, {"periodFrom": "05:00", "value": 40.0}]  # 10 + 10 kWh
+    return {"electricity": {"consumption": [
+        {"date": "2026-12-31", "data": slot}, {"date": "2027-01-01", "data": slot},
+    ]}}
+
+
+def test_price_change_applies_only_from_its_month():
+    from dataclasses import replace
+    t = replace(T, price_history=(("2026-07", 0.20, 0.10), ("2027-01", 0.40, 0.30)))
+    assert t.prices("2026-01") == (0.20, 0.10)  # before the first known month: the oldest price
+    assert t.prices("2026-12") == (0.20, 0.10)
+    assert t.prices("2027-03") == (0.40, 0.30)
+    r = tariff.compute_period(_two_months(), None, t, "2026-12-31", "2027-01-01")
+    assert r.totals.vt_eur == pytest.approx(2.0 + 4.0)
+    assert r.totals.nt_eur == pytest.approx(1.0 + 3.0)
+    dec = tariff.month_summary(r.year_months, "2026-12", t)
+    jan = tariff.month_summary(r.year_months, "2027-01", t)
+    assert (dec.vt_eur, jan.vt_eur) == (2.0, 4.0)
+
+
+def test_monthly_fee_is_charged_once_per_month_with_data():
+    from dataclasses import replace
+    t = replace(T, monthly_fee=1.785)
+    r = tariff.compute_period(_two_months(), None, t, "2026-12-31", "2027-01-01")
+    # 20 kWh VT * 0.20 + 20 kWh NT * 0.10 + 40 kWh * 0.05 + 2 * 1.785
+    assert r.totals.total_eur == pytest.approx(4.0 + 2.0 + 2.0 + 3.57)
+    assert tariff.month_summary(r.year_months, "2027-01", t).cost_eur == pytest.approx(4.0 + 1.79)
+    assert tariff.month_summary(r.year_months, "2027-02", t).cost_eur == 0.0
+
+
+@pytest.mark.parametrize("bad", ["abc", "24", "-1", "1,x"])
+def test_parse_vt_hours_rejects_invalid(bad):
+    with pytest.raises(ValueError):
+        tariff.parse_vt_hours(bad)

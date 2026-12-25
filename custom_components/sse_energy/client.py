@@ -18,7 +18,11 @@ class SseError(Exception):
 
 
 class SseAuthError(SseError):
-    """Raised specifically on invalid credentials."""
+    """Raised specifically on invalid credentials (the login itself was rejected)."""
+
+
+class SseUnauthorized(SseError):
+    """HTTP 401/403: expired token or a request blocked by the WAF, not bad credentials."""
 
 
 class SseClient:
@@ -100,7 +104,7 @@ class SseClient:
                 resp = self._ensure_session().request(method, url, json=json_body, headers=self._headers(anonymous))
                 code = resp.status_code
                 if code in (401, 403):
-                    raise SseAuthError(f"HTTP {code} for {url}")
+                    raise SseUnauthorized(f"HTTP {code} for {url}")
                 if code >= 400:
                     raise SseError(f"HTTP {code} for {url}")
                 trimmed = (resp.text or "").lstrip()
@@ -108,7 +112,7 @@ class SseClient:
                     snippet = " ".join(trimmed[:200].split())
                     raise SseError(f"Non-JSON response (WAF?) HTTP {code} for {url}: {snippet}")
                 return resp.json()
-            except SseAuthError:
+            except SseUnauthorized:
                 raise
             except SseError as e:
                 last = e
@@ -143,16 +147,19 @@ class SseClient:
         except (KeyError, TypeError) as err:
             raise SseError("login/v1/start did not return expected tokens") from err
 
-        auth = self._send("POST", f"{self._auth}/login/v1/authenticate", {
-            "authToken": {
-                "usernamePasswordToken": {
-                    "secretPayload": secret,
-                    "username": self._username,
-                    "password": self._password,
-                }
-            },
-            "temporaryAccessToken": temp,
-        }, anonymous=True)
+        try:
+            auth = self._send("POST", f"{self._auth}/login/v1/authenticate", {
+                "authToken": {
+                    "usernamePasswordToken": {
+                        "secretPayload": secret,
+                        "username": self._username,
+                        "password": self._password,
+                    }
+                },
+                "temporaryAccessToken": temp,
+            }, anonymous=True)
+        except SseUnauthorized as err:
+            raise SseAuthError(str(err)) from err
         try:
             at = auth["accessToken"]
             bearer = f'{at["token_type"]} {at["access_token"]}'
@@ -175,11 +182,15 @@ class SseClient:
     def _authed_get(self, url: str):
         self.ensure_login()
         try:
-            return self._send("GET", url)
-        except SseAuthError:
+            data = self._send("GET", url)
+        except SseUnauthorized:
             log.info("auth error - re-logging in once")
             self.login()
-            return self._send("GET", url)
+            data = self._send("GET", url)
+        # e.g. E006 for a range over 36 months: HTTP 200 with an empty list
+        if isinstance(data, dict) and data.get("returnCode"):
+            raise SseError(f"returnCode {data['returnCode']} for {url}")
+        return data
 
     # ---- data ----
     def fetch_profile(self, period_from: str, period_to: str) -> dict:

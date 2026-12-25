@@ -35,7 +35,7 @@ def _f(v, default=None):
 
 @dataclass
 class ContractInfo:
-    price_vt_mwh: float | None = None   # EUR/MWh as shown on the portal
+    price_vt_mwh: float | None = None   # EUR/MWh without VAT
     price_nt_mwh: float | None = None
     product: str | None = None          # e.g. "DD5"
     distr_tariff: str | None = None     # e.g. "D5"
@@ -156,7 +156,7 @@ class YearSummary:
     total_kwh: float
     energy_eur: float       # silová (powerEnergy)
     distribution_eur: float
-    total_eur: float        # totalSum
+    total_eur: float        # totalSum; all fees are without VAT
 
 
 def parse_consumption_summary(cs: dict) -> list[YearSummary]:
@@ -187,18 +187,33 @@ def latest_year(summaries: list[YearSummary]) -> YearSummary | None:
     return summaries[-1] if summaries else None
 
 
+def update_prices(history: dict, vt: float | None, nt: float | None, ym: str) -> dict:
+    """Add the current contract price (EUR/MWh without VAT) to {"YYYY-MM": [vt, nt]}.
+
+    The portal returns only the current price, so every change is remembered with the
+    month in which it was first seen."""
+    if not vt or not nt or (history and history[max(history)] == [vt, nt]):
+        return history
+    return {**history, ym: [vt, nt]}
+
+
 def parse_balance(b: dict) -> dict:
+    """None = unknown (the request failed), which is not the same as a zero balance."""
+    if not b:
+        return {"outstanding": None, "excess": None}
     return {
         "outstanding": _f(_g(b, "outstanding", "value"), 0.0),
         "excess": _f(_g(b, "excess", "value"), 0.0),
     }
 
 
-def classify_balance(outstanding, excess) -> tuple[str, float]:
+def classify_balance(outstanding, excess) -> tuple[str | None, float | None]:
     """Return (status, net) where net>0 = Preplatok, net<0 = Nedoplatok.
 
     net = excess - outstanding  (positive = credit/overpayment in your favour).
     """
+    if outstanding is None and excess is None:
+        return None, None
     net = round((excess or 0.0) - (outstanding or 0.0), 2)
     if net > 0:
         status = "Preplatok"
@@ -209,14 +224,25 @@ def classify_balance(outstanding, excess) -> tuple[str, float]:
     return status, net
 
 
+def _next_year(d: date) -> date:
+    try:
+        return d.replace(year=d.year + 1)
+    except ValueError:  # Feb 29
+        return date(d.year + 1, 3, 1)
+
+
 def current_billing_period(latest_period_to, today) -> tuple[str, str]:
-    """(start, end) ISO of the ongoing billing year = day after the last completed year."""
+    """(start, end) ISO of the ongoing billing year = day after the last completed year.
+
+    The settlement arrives some weeks after the year ends; until then roll forward to the
+    year that contains today."""
     if latest_period_to:
         try:
             y, m, d = (int(x) for x in latest_period_to.split("-"))
             start = date(y, m, d) + timedelta(days=1)
-            end = date(start.year + 1, start.month, start.day) - timedelta(days=1)
-            return start.isoformat(), end.isoformat()
+            while _next_year(start) <= today:
+                start = _next_year(start)
+            return start.isoformat(), (_next_year(start) - timedelta(days=1)).isoformat()
         except (ValueError, AttributeError):
             pass
     yr = today.year if today.month >= 7 else today.year - 1
@@ -265,7 +291,7 @@ def parse_payments(p: dict) -> dict:
     payments = p.get("payments") or []
     last = payments[0] if payments else None  # API returns newest first
     return {
-        "paid_sum": _f(_g(p, "paidSum", "value"), 0.0),
+        "paid_sum": _f(_g(p, "paidSum", "value")),
         "overpayment_sum": _f(_g(p, "overPaymentSum", "value"), 0.0),
         "last": ({
             "date": last.get("date"),

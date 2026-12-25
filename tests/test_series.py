@@ -105,3 +105,11 @@ def test_revision_window():
     later = t0 + timedelta(hours=60)
     assert series.revision_window(pts, later, revise_from)[1] == later
     assert series.revision_window({}, last, revise_from) is None
+
+
+def test_cost_uses_the_price_of_the_month():
+    t = tariff.TariffConfig(price_vt=0.40, price_nt=0.30, dist_rate=0.0, vt_hours=(0,),
+                            price_history=(("2026-07", 0.20, 0.10), ("2027-01", 0.40, 0.30)))
+    days = [{"date": "2026-12-31", "data": _slots([5])}, {"date": "2027-01-01", "data": _slots([5])}]
+    cost = series.build_series(days, t, TZ)["grid_cost"]
+    assert [round(v, 6) for _, v in sorted(cost.items())] == [0.4, 1.2]

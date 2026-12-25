@@ -207,3 +207,33 @@ def test_parse_delivery_point_info_empty():
     i = portal.parse_delivery_point_info({})
     assert i.tariff is None
     assert i.advance_amount is None
+
+
+def test_missing_balance_is_unknown_not_settled():
+    b = portal.parse_balance({})
+    assert b == {"outstanding": None, "excess": None}
+    assert portal.classify_balance(b["outstanding"], b["excess"]) == (None, None)
+
+
+def test_missing_payments_are_unknown():
+    assert portal.parse_payments({})["paid_sum"] is None
+
+
+def test_billing_period_rolls_over_before_settlement_arrives():
+    from datetime import date
+    # July: last year's settlement is not issued yet, but a new billing year is running
+    assert portal.current_billing_period("2025-06-30", date(2026, 6, 30)) == ("2025-07-01", "2026-06-30")
+    assert portal.current_billing_period("2025-06-30", date(2026, 7, 1)) == ("2026-07-01", "2027-06-30")
+
+
+def test_billing_period_starting_on_leap_day():
+    from datetime import date
+    assert portal.current_billing_period("2028-02-28", date(2028, 5, 1)) == ("2028-02-29", "2029-02-28")
+
+
+def test_update_prices_remembers_changes():
+    h = portal.update_prices({}, 201.92, 107.33, "2026-12")
+    assert h == {"2026-12": [201.92, 107.33]}
+    assert portal.update_prices(h, 201.92, 107.33, "2027-01") == h
+    assert portal.update_prices(h, 210.0, 110.0, "2027-01") == {**h, "2027-01": [210.0, 110.0]}
+    assert portal.update_prices(h, None, 110.0, "2027-01") == h

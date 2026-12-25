@@ -2,7 +2,7 @@
 
 The delivery point is discovered from the API (/user/v1/info) and chosen from a
 list - no EAN is typed or hardcoded. Options expose only the values the API does
-not return (VAT, VT/NT hours) plus currency / interval / statistics toggle.
+not return (VAT, monthly fee, VT/NT hours) plus currency / interval / statistics toggle.
 """
 from __future__ import annotations
 
@@ -25,17 +25,23 @@ from .const import (
     CONF_BASE_URL,
     CONF_CURRENCY,
     CONF_ENABLE_STATISTICS,
+    CONF_MONTHLY_FEE,
     CONF_PASSWORD,
     CONF_POINT,
     CONF_SCAN_INTERVAL,
+    CONF_STATISTICS_SUFFIX,
     CONF_USERNAME,
     CONF_VAT,
     CONF_VT_HOURS,
     DEFAULTS,
     DOMAIN,
+    statistics_suffix,
 )
+from .tariff import parse_vt_hours
 
 _LOGGER = logging.getLogger(__name__)
+
+MIN_SCAN_INTERVAL = 900  # s; SSE publishes new data once a day
 
 
 def _client(username: str, password: str, point: str = "") -> SseClient:
@@ -72,6 +78,7 @@ class SseEnergyConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle the initial setup: credentials -> discover -> pick delivery point."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         self._creds: dict[str, str] = {}
@@ -122,7 +129,11 @@ class SseEnergyConfigFlow(ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured()
         ref = next((p for p in self._points if p.id == point_id), None)
         title = f"SSE {ref.label}" if ref else f"SSE {point_id}"
-        return self.async_create_entry(title=title, data={**self._creds, CONF_POINT: point_id})
+        return self.async_create_entry(title=title, data={
+            **self._creds,
+            CONF_POINT: point_id,
+            CONF_STATISTICS_SUFFIX: statistics_suffix(point_id) if self._async_current_entries() else "",
+        })
 
     async def async_step_reauth(self, entry_data: dict[str, Any]):
         return await self.async_step_reauth_confirm()
@@ -153,26 +164,40 @@ class SseEnergyConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class SseEnergyOptionsFlow(OptionsFlowWithReload):
-    """Only the values the API doesn't return (VAT, VT/NT hours) + currency/interval.
+    """Only the values the API doesn't return (VAT, monthly fee, VT/NT hours) + currency/interval.
 
     Subclasses OptionsFlowWithReload so HA reloads the entry when options change
     (replaces the deprecated add_update_listener + async_reload pattern)."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None):
+        errors: dict[str, str] = {}
         if user_input is not None:
-            # empty vt_hours -> drop it so the coordinator uses the tariff preset
-            cleaned = {
-                k: v for k, v in user_input.items()
-                if not (k == CONF_VT_HOURS and (v is None or v == ""))
-            }
-            return self.async_create_entry(title="", data=cleaned)
+            try:
+                parse_vt_hours(user_input.get(CONF_VT_HOURS))
+            except ValueError:
+                errors[CONF_VT_HOURS] = "invalid_vt_hours"
+            else:
+                # empty vt_hours -> drop it so the coordinator uses the tariff preset
+                cleaned = {
+                    k: v for k, v in user_input.items()
+                    if not (k == CONF_VT_HOURS and (v is None or v == ""))
+                }
+                return self.async_create_entry(title="", data=cleaned)
 
-        cur = {**DEFAULTS, **self.config_entry.data, **self.config_entry.options}
+        cur = {**DEFAULTS, **self.config_entry.data, **self.config_entry.options, **(user_input or {})}
         schema = vol.Schema({
-            vol.Required(CONF_VAT, default=cur[CONF_VAT]): vol.Coerce(float),
-            vol.Optional(CONF_VT_HOURS, default=cur.get(CONF_VT_HOURS, "")): str,
+            vol.Required(CONF_VAT, default=cur[CONF_VAT]): vol.All(vol.Coerce(float), vol.Range(min=1, max=2)),
+            vol.Required(CONF_MONTHLY_FEE, default=cur[CONF_MONTHLY_FEE]): vol.All(
+                vol.Coerce(float), vol.Range(min=0)
+            ),
+            # suggested_value, not default: a default would come back when the field is cleared
+            vol.Optional(
+                CONF_VT_HOURS, description={"suggested_value": cur.get(CONF_VT_HOURS, "")}
+            ): str,
             vol.Required(CONF_CURRENCY, default=cur[CONF_CURRENCY]): str,
-            vol.Required(CONF_SCAN_INTERVAL, default=cur[CONF_SCAN_INTERVAL]): vol.Coerce(int),
+            vol.Required(CONF_SCAN_INTERVAL, default=cur[CONF_SCAN_INTERVAL]): vol.All(
+                vol.Coerce(int), vol.Range(min=MIN_SCAN_INTERVAL)
+            ),
             vol.Required(CONF_ENABLE_STATISTICS, default=cur[CONF_ENABLE_STATISTICS]): bool,
         })
-        return self.async_show_form(step_id="init", data_schema=schema)
+        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)

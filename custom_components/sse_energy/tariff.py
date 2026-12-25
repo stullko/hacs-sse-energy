@@ -33,7 +33,10 @@ class TariffConfig:
     """Effective (VAT-inclusive) tariff parameters, sourced live from the API.
 
     `price_vt` / `price_nt` are EUR/kWh incl. VAT; `dist_rate` is the calibrated
-    all-in distribution EUR/kWh (official yearly distribution fee / total kWh).
+    all-in distribution EUR/kWh incl. VAT (official yearly distribution fee / total kWh).
+    `monthly_fee` is the fixed payment in EUR/month incl. VAT. `price_history` holds
+    (first month "YYYY-MM", VT, NT) in ascending order, so that a price change does not
+    alter the cost of the months before it.
     Any of them may be None when the API hasn't supplied the data yet - cost is
     then reported as unavailable while kWh are still counted. No prices are ever
     hardcoded; the coordinator fills these in from the live contract + calibration.
@@ -44,6 +47,16 @@ class TariffConfig:
     dist_rate: float | None = None
     vt_hours: tuple[int, ...] = ()
     currency: str = "EUR"
+    monthly_fee: float = 0.0
+    price_history: tuple[tuple[str, float, float], ...] = ()
+
+    def prices(self, ym: str) -> tuple[float | None, float | None]:
+        """(VT, NT) price valid in the month; the oldest known one for earlier months."""
+        found = (self.price_vt, self.price_nt)
+        for i, (since, vt, nt) in enumerate(self.price_history):
+            if i == 0 or since <= ym:
+                found = (vt, nt)
+        return found
 
     def is_vt(self, hour: int) -> bool:
         return hour in self.vt_hours
@@ -114,20 +127,21 @@ def compute_period(
     nt_kwh = roundkwh(nt_power_total)
     total_kwh = roundkwh(total_power)
 
-    vt_eur = round_half_up(vt_kwh * tariff.price_vt, 2) if tariff.price_vt is not None else None
-    nt_eur = round_half_up(nt_kwh * tariff.price_nt, 2) if tariff.price_nt is not None else None
+    months = [month_summary(year_months, ym, tariff) for ym in year_months]
+    vt_eur = nt_eur = None
+    if tariff.price_vt is not None:
+        vt_eur = round_half_up(sum(m.vt_eur for m in months), 2)
+    if tariff.price_nt is not None:
+        nt_eur = round_half_up(sum(m.nt_eur for m in months), 2)
 
     distribution_total: float | None = None
     if tariff.dist_rate is not None:
-        distribution_total = 0.0
-        for bucket in year_months.values():
-            month_nt = roundkwh(bucket["nt"])
-            month_vt = roundkwh(bucket["vt"])
-            distribution_total += distribucia(month_vt, month_nt, tariff)
-        distribution_total = round_half_up(distribution_total, 2)
+        distribution_total = round_half_up(sum(m.distribution_eur for m in months), 2)
 
     if vt_eur is not None and nt_eur is not None and distribution_total is not None:
-        total_eur = round_half_up(vt_eur + nt_eur + distribution_total, 2)
+        total_eur = round_half_up(
+            vt_eur + nt_eur + distribution_total + len(months) * tariff.monthly_fee, 2
+        )
         balance = paid - total_eur  # advances paid minus computed cost
     else:
         total_eur = None
@@ -154,15 +168,18 @@ def compute_period(
 
 
 def month_summary(year_months: dict[str, dict[str, float]], ym: str, t: TariffConfig) -> MonthSummary:
+    """kWh and cost of one month; the fixed fee is included once the month has data."""
     bucket = year_months.get(ym, {"vt": 0.0, "nt": 0.0, "sum": 0.0})
     vt_kwh = roundkwh(bucket["vt"])
     nt_kwh = roundkwh(bucket["nt"])
     total_kwh = roundkwh(bucket["sum"])
-    vt_eur = round_half_up(vt_kwh * t.price_vt, 2) if t.price_vt is not None else None
-    nt_eur = round_half_up(nt_kwh * t.price_nt, 2) if t.price_nt is not None else None
+    price_vt, price_nt = t.prices(ym)
+    fee = t.monthly_fee if ym in year_months else 0.0
+    vt_eur = round_half_up(vt_kwh * price_vt, 2) if price_vt is not None else None
+    nt_eur = round_half_up(nt_kwh * price_nt, 2) if price_nt is not None else None
     dist_eur = distribucia(vt_kwh, nt_kwh, t)  # None when no calibrated rate
     if vt_eur is not None and nt_eur is not None and dist_eur is not None:
-        cost_eur = round_half_up(vt_eur + nt_eur + dist_eur, 2)
+        cost_eur = round_half_up(vt_eur + nt_eur + dist_eur + fee, 2)
     else:
         cost_eur = None
     return MonthSummary(
@@ -198,12 +215,17 @@ def hourly_energy(day: dict, tariff: TariffConfig) -> list[tuple[int, float, flo
 
 
 def parse_vt_hours(raw) -> tuple[int, ...]:
-    """Normalise a VT-hours option (str '0,1,10,15' or list) to a tuple of ints."""
+    """Normalise a VT-hours option (str '0,1,10,15' or list) to a tuple of ints.
+
+    Raises ValueError for anything that is not an hour 0..23."""
     if raw is None or raw == "":
         return ()
     if isinstance(raw, str):
-        return tuple(int(p) for p in raw.replace(";", ",").split(",") if p.strip() != "")
-    return tuple(int(h) for h in raw)
+        raw = [p for p in raw.replace(";", ",").split(",") if p.strip() != ""]
+    hours = tuple(int(h) for h in raw)
+    if any(not 0 <= h <= 23 for h in hours):
+        raise ValueError(f"VT hours must be 0-23: {hours}")
+    return hours
 
 
 def build_tariff(opts: dict) -> TariffConfig:

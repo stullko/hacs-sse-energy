@@ -39,15 +39,19 @@
     "step": {
       "init": {
         "title": "Tariff and period",
-        "description": "Prices are loaded automatically from the API. Here you only set what the API does not return: VAT and VT/NT hours.",
+        "description": "Prices are loaded automatically from the API. Here you only set what the API does not return: VAT, the monthly fee and VT/NT hours.",
         "data": {
-          "vat": "VAT multiplier (e.g. 1.23 for 23%)",
+          "vat": "VAT multiplier (electricity 1.19 = 19%)",
+          "monthly_fee": "Fixed monthly payment without VAT (SSE price list)",
           "vt_hours": "High-tariff (VT) hours (e.g. 0,1,10,15; empty = from tariff)",
           "currency": "Currency",
           "scan_interval_seconds": "Update interval (s)",
           "enable_statistics": "Import hourly statistics (Energy dashboard)"
         }
       }
+    },
+    "error": {
+      "invalid_vt_hours": "Enter hours 0 to 23 separated by commas, e.g. 0,1,10,15."
     }
   },
   "entity": {
@@ -62,9 +66,9 @@
       "year_consumption": { "name": "Billing year consumption" },
       "year_vt": { "name": "Billing year VT" },
       "year_nt": { "name": "Billing year NT" },
-      "year_energy_cost": { "name": "Billing year energy cost" },
-      "year_distribution_cost": { "name": "Billing year distribution cost" },
-      "year_total_cost": { "name": "Billing year total cost" },
+      "year_energy_cost": { "name": "Billing year energy cost (excl. VAT)" },
+      "year_distribution_cost": { "name": "Billing year distribution cost (excl. VAT)" },
+      "year_total_cost": { "name": "Billing year total cost (excl. VAT)" },
       "year_period": { "name": "Billing year period" },
       "year_estimate_status": { "name": "This year estimate" },
       "year_estimate_net": { "name": "This year estimate (net)" },

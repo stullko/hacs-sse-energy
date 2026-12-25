@@ -39,15 +39,19 @@
     "step": {
       "init": {
         "title": "Tarif a obdobie",
-        "description": "Ceny sa načítavajú automaticky z API. Tu nastavíš len to, čo API nevracia: DPH a VT/NT hodiny.",
+        "description": "Ceny sa načítavajú automaticky z API. Tu nastavíš len to, čo API nevracia: DPH, mesačnú platbu a VT/NT hodiny.",
         "data": {
-          "vat": "DPH (násobiteľ, napr. 1.23 pre 23 %)",
+          "vat": "DPH (násobiteľ, elektrina 1.19 = 19 %)",
+          "monthly_fee": "Mesačná platba za odberné miesto bez DPH (podľa cenníka SSE)",
           "vt_hours": "VT hodiny (napr. 0,1,10,15; prázdne = podľa tarify)",
           "currency": "Mena",
           "scan_interval_seconds": "Interval aktualizácie (s)",
           "enable_statistics": "Importovať hodinové štatistiky (Energy dashboard)"
         }
       }
+    },
+    "error": {
+      "invalid_vt_hours": "Zadaj hodiny 0 až 23 oddelené čiarkou, napr. 0,1,10,15."
     }
   },
   "entity": {
@@ -62,9 +66,9 @@
       "year_consumption": { "name": "Spotreba za zúčtovací rok" },
       "year_vt": { "name": "Zúčtovací rok VT" },
       "year_nt": { "name": "Zúčtovací rok NT" },
-      "year_energy_cost": { "name": "Náklady za silovú energiu (zúčt. rok)" },
-      "year_distribution_cost": { "name": "Náklady za distribúciu (zúčt. rok)" },
-      "year_total_cost": { "name": "Celkové náklady (zúčt. rok)" },
+      "year_energy_cost": { "name": "Náklady za silovú energiu (zúčt. rok, bez DPH)" },
+      "year_distribution_cost": { "name": "Náklady za distribúciu (zúčt. rok, bez DPH)" },
+      "year_total_cost": { "name": "Celkové náklady (zúčt. rok, bez DPH)" },
       "year_period": { "name": "Zúčtovacie obdobie" },
       "year_estimate_status": { "name": "Odhad za tento rok" },
       "year_estimate_net": { "name": "Odhad za tento rok (netto)" },

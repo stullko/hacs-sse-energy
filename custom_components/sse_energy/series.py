@@ -47,7 +47,7 @@ def build_series(days: list[dict], tariff: TariffConfig, tz: str) -> dict[str, d
 
     Cost is produced only when both energy prices and the calibrated distribution rate
     are known (else we'd be inventing a price). Every hour is entirely VT or NT, so the
-    VT/NT cost split is exact."""
+    VT/NT cost split is exact. The fixed monthly fee is not part of the hourly cost."""
     tzinfo = ZoneInfo(tz)
     dist = tariff.dist_rate
     can_cost = tariff.price_vt is not None and tariff.price_nt is not None and dist is not None
@@ -63,6 +63,7 @@ def build_series(days: list[dict], tariff: TariffConfig, tz: str) -> dict[str, d
             y, m, d = (int(x) for x in str(day.get("date")).split("-"))
         except ValueError:
             continue
+        price_vt, price_nt = tariff.prices(f"{y:04d}-{m:02d}")
         for hour, fold, kwh in hourly_slots(day):
             # nonexistent spring-forward hours normalise onto a neighbour and are summed
             start = datetime(y, m, d, hour, tzinfo=tzinfo, fold=fold).astimezone(timezone.utc)
@@ -71,7 +72,7 @@ def build_series(days: list[dict], tariff: TariffConfig, tz: str) -> dict[str, d
             add("grid_consumption_vt", start, kwh if vt else 0.0)
             add("grid_consumption_nt", start, 0.0 if vt else kwh)
             if can_cost:
-                cost = kwh * ((tariff.price_vt if vt else tariff.price_nt) + dist)
+                cost = kwh * ((price_vt if vt else price_nt) + dist)
                 add("grid_cost", start, cost)
                 add("grid_cost_vt", start, cost if vt else 0.0)
                 add("grid_cost_nt", start, 0.0 if vt else cost)

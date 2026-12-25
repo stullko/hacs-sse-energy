@@ -21,7 +21,7 @@ from client import SseClient  # type: ignore  # noqa: E402
 
 # mirrors const.VT_HOURS_PRESETS (const.py imports Home Assistant, so we can't here)
 VT_HOURS_PRESETS = {"DD5": (0, 1, 10, 15), "D5": (0, 1, 10, 15), "SSE_D5": (0, 1, 10, 15)}
-VAT = 1.23
+VAT = 1.19
 
 
 def vt_hours_for(code):
@@ -53,7 +53,7 @@ def main() -> int:
     years = portal.parse_consumption_summary(c.fetch_consumption_summary())
     year = portal.latest_year(years)
 
-    calib = (year.distribution_eur / year.total_kwh) if (year and year.total_kwh) else None
+    calib = (year.distribution_eur / year.total_kwh * VAT) if (year and year.total_kwh) else None
     price_vt = contract.price_vt_mwh / 1000.0 * VAT if contract.price_vt_mwh else None
     price_nt = contract.price_nt_mwh / 1000.0 * VAT if contract.price_nt_mwh else None
     hours = vt_hours_for(dpi.tariff) or vt_hours_for(contract.product) or vt_hours_for(contract.distr_tariff)
